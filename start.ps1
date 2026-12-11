@@ -37,3 +37,4 @@ foreach ($command in @($backendCommand, $frontendCommand)) {
 Write-Host "Backend and frontend are starting in separate PowerShell windows."
 Write-Host "Frontend: http://localhost:5173"
 Write-Host "Backend API docs: http://localhost:8000/docs"
+ 

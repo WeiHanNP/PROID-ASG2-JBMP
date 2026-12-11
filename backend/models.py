@@ -1,7 +1,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Float, ForeignKey, Integer, Text, UniqueConstraint, text
+from sqlalchemy import Float, ForeignKey, Index, Integer, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -51,15 +51,42 @@ class Checkpoint(Base):
     )
 
 
+class PairSession(Base):
+    __tablename__ = "pair_sessions"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_a_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    user_b_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    quarter_tag: Mapped[str] = mapped_column(Text, nullable=False)
+    shared_points: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        Text, default="active", server_default=text("'active'"), nullable=False
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+
 class UserProgress(Base):
     __tablename__ = "user_progress"
     __table_args__ = (
         UniqueConstraint("user_id", "checkpoint_id", name="uq_user_progress_user_checkpoint"),
+        Index(
+            "uq_user_progress_pair_checkpoint",
+            "pair_id",
+            "checkpoint_id",
+            unique=True,
+            sqlite_where=text("pair_id IS NOT NULL"),
+        ),
         {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    pair_id: Mapped[int | None] = mapped_column(ForeignKey("pair_sessions.id"), nullable=True)
     checkpoint_id: Mapped[int] = mapped_column(ForeignKey("checkpoints.id"), nullable=False)
     method: Mapped[str] = mapped_column(Text, nullable=False)
     points_earned: Mapped[int] = mapped_column(
@@ -76,6 +103,7 @@ class RewardRedemption(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    pair_id: Mapped[int | None] = mapped_column(ForeignKey("pair_sessions.id"), nullable=True)
     partner_name: Mapped[str] = mapped_column(Text, nullable=False)
     reward_title: Mapped[str] = mapped_column(Text, nullable=False)
     points_spent: Mapped[int] = mapped_column(

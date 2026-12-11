@@ -107,7 +107,7 @@ function AuthForm({ onAuthenticated }) {
       </div>
 
       <div className="form-heading">
-        <div className="heading-stamp"><img src={myopicsLogo} alt="MYOPICS" /></div>
+        <div className="heading-stamp"><img src={myopicsLogo} alt="Jalan Besar Singapore" /></div>
         <p className="eyebrow">{isSignup ? "A new case begins" : "Good to have you back"}</p>
         <h1 id="form-title">{isSignup ? "Claim your passport." : "Pick up the trail."}</h1>
         <p className="heading-copy">
@@ -254,7 +254,7 @@ function Welcome({ user, onLogout, isClosing }) {
   return (
     <section className="paper-card welcome-card" aria-labelledby="welcome-title">
       <div className="perforation" aria-hidden="true" />
-      <div className="welcome-stamp"><img src={myopicsLogo} alt="MYOPICS" /></div>
+      <div className="welcome-stamp"><img src={myopicsLogo} alt="Jalan Besar Singapore" /></div>
       <p className="eyebrow">Passport verified · Jalan Besar</p>
       <h1 id="welcome-title">The trail is yours.</h1>
       <p className="welcome-copy">Welcome back, <strong>{user.username}</strong>. The neighbourhood is full of stories waiting to be found.</p>
@@ -313,19 +313,282 @@ function Journey() {
   );
 }
 
-function Pairing() {
+async function pairingRequest(path, options = {}) {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : "The pairing request failed.");
+  }
+  return data;
+}
+
+function Pairing({ onTrailStyleChanged }) {
+  const [pairingState, setPairingState] = useState(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [candidates, setCandidates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searching, setSearching] = useState(false);
+  const [busyAction, setBusyAction] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function refreshPairingState() {
+    setLoading(true);
+    try {
+      setPairingState(await pairingRequest("/api/pairing"));
+      setError("");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to load pairing.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    refreshPairingState();
+  }, []);
+
+  async function searchUsers(event) {
+    event.preventDefault();
+    const query = searchTerm.trim();
+    if (query.length < 2) {
+      setError("Enter at least two characters of an explorer's @handle.");
+      return;
+    }
+
+    setSearching(true);
+    setError("");
+    setNotice("");
+    try {
+      const results = await pairingRequest(`/api/pairing/users?q=${encodeURIComponent(query)}`);
+      setCandidates(results);
+      if (results.length === 0) setNotice("No available explorers matched that handle.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to search explorers.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function sendPairRequest(candidate) {
+    setBusyAction(`send-${candidate.id}`);
+    setError("");
+    setNotice("");
+    try {
+      await pairingRequest("/api/pairing/requests", {
+        method: "POST",
+        body: JSON.stringify({ target_user_id: candidate.id }),
+      });
+      setNotice(`Pairing request sent to ${candidate.username}.`);
+      setCandidates([]);
+      await refreshPairingState();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to send pairing request.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function updatePairRequest(pairId, action) {
+    setBusyAction(`${action}-${pairId}`);
+    setError("");
+    setNotice("");
+    try {
+      await pairingRequest(
+        action === "accept" ? `/api/pairing/requests/${pairId}/accept` : `/api/pairing/requests/${pairId}`,
+        { method: action === "accept" ? "POST" : "DELETE" },
+      );
+      setNotice(
+        action === "accept"
+          ? "Pair accepted. Your shared passport is ready."
+          : action === "decline"
+            ? "Pairing request declined."
+            : "Pairing request cancelled.",
+      );
+      if (action === "accept") onTrailStyleChanged?.();
+      await refreshPairingState();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to update pairing request.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function unpairPartner(pairId) {
+    if (!window.confirm("Unpair from this partner? You can send a new pairing request afterwards.")) {
+      return;
+    }
+
+    setBusyAction(`unpair-${pairId}`);
+    setError("");
+    setNotice("");
+    try {
+      await pairingRequest(`/api/pairing/pairs/${pairId}`, { method: "DELETE" });
+      setNotice("You are no longer paired.");
+      onTrailStyleChanged?.();
+      await refreshPairingState();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to unpair.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  const activePair = pairingState?.active_pair;
+  const hasPendingRequests = Boolean(
+    pairingState?.incoming_requests.length || pairingState?.outgoing_requests.length,
+  );
+  const title = activePair ? "Your partner." : "Find your next partner.";
+  const description = activePair
+    ? `Your pairing with ${activePair.partner_username} is active for ${activePair.quarter_tag}.`
+    : "Search by an explorer's @handle and send a request. They need to accept before you are paired.";
+
   return (
     <SectionCard
       eyebrow="Meet curious minds"
-      title="Find your people."
-      description="Pairing with fellow explorers will happen here."
+      title={title}
+      description={description}
       icon={UsersRound}
     >
-      <div className="empty-state">
-        <UsersRound size={18} strokeWidth={1.7} />
-        <strong>Pairing is coming soon.</strong>
-        <span>There are no explorers to show just yet.</span>
-      </div>
+      {error && <div className="error-banner pairing-feedback" role="alert">{error}</div>}
+      {notice && <div className="success-banner pairing-feedback" role="status">{notice}</div>}
+
+      {loading && !pairingState ? (
+        <div className="pairing-loading" role="status"><span className="spinner" /> Loading your passport…</div>
+      ) : (
+        <>
+          {activePair ? (
+            <div className="paired-profile-card">
+              <div className="paired-profile-avatar"><UsersRound size={22} strokeWidth={1.7} /></div>
+              <p className="eyebrow">YOUR PARTNER</p>
+              <h2>{activePair.partner_username}</h2>
+              <div className="pair-status"><Check size={14} /> PAIR ACTIVE</div>
+              <div className="pair-quarter">
+                <span>Meet-and-Match quarter</span>
+                <strong>{activePair.quarter_tag}</strong>
+              </div>
+              <button
+                className="unpair-button"
+                type="button"
+                disabled={busyAction !== ""}
+                onClick={() => unpairPartner(activePair.id)}
+              >
+                {busyAction === `unpair-${activePair.id}` ? "Unpairing…" : "Unpair"}
+              </button>
+            </div>
+          ) : (
+            <>
+              {pairingState?.incoming_requests.length > 0 && (
+                <div className="pair-section">
+                  <h2>Requests for you</h2>
+                  <div className="pair-request-list">
+                    {pairingState.incoming_requests.map((request) => (
+                      <div className="pair-request" key={request.id}>
+                        <div>
+                          <strong>{request.username}</strong>
+                          <span>{request.quarter_tag} · wants to pair with you</span>
+                        </div>
+                        <div className="pair-request-actions">
+                          <button
+                            className="small-action-button"
+                            type="button"
+                            disabled={busyAction !== ""}
+                            onClick={() => updatePairRequest(request.id, "accept")}
+                          >
+                            {busyAction === `accept-${request.id}` ? "Accepting…" : "Accept"}
+                          </button>
+                          <button
+                            className="text-action-button"
+                            type="button"
+                            disabled={busyAction !== ""}
+                            onClick={() => updatePairRequest(request.id, "decline")}
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pairingState?.outgoing_requests.length > 0 && (
+                <div className="pair-section">
+                  <h2>Requests sent</h2>
+                  <div className="pair-request-list">
+                    {pairingState.outgoing_requests.map((request) => (
+                      <div className="pair-request" key={request.id}>
+                        <div>
+                          <strong>{request.username}</strong>
+                          <span>Waiting for acceptance · {request.quarter_tag}</span>
+                        </div>
+                        <button
+                          className="text-action-button"
+                          type="button"
+                          disabled={busyAction !== ""}
+                          onClick={() => updatePairRequest(request.id, "cancel")}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="pair-section">
+                <h2>Search explorers</h2>
+                <p className="pairing-hint">Search using a full or partial @handle. Pairing starts only after they accept.</p>
+                <form className="pair-search-form" onSubmit={searchUsers}>
+                  <input
+                    aria-label="Explorer username or handle"
+                    value={searchTerm}
+                    onChange={(event) => setSearchTerm(event.target.value)}
+                    autoComplete="off"
+                    maxLength={32}
+                    placeholder="@username"
+                  />
+                  <button className="small-action-button" type="submit" disabled={searching}>
+                    {searching ? "Searching…" : "Search"}
+                  </button>
+                </form>
+                {candidates.length > 0 && (
+                  <div className="pair-candidate-list">
+                    {candidates.map((candidate) => (
+                      <div className="pair-candidate" key={candidate.id}>
+                        <div className="candidate-avatar"><UserRound size={17} /></div>
+                        <div className="candidate-details">
+                          <strong>{candidate.username}</strong>
+                          <span>{candidate.mode === "meet_and_match" ? "Meet-and-Match explorer" : "Solo explorer"}</span>
+                        </div>
+                        <button
+                          className="small-action-button"
+                          type="button"
+                          disabled={busyAction !== "" || hasPendingRequests}
+                          onClick={() => sendPairRequest(candidate)}
+                        >
+                          {busyAction === `send-${candidate.id}` ? "Sending…" : "Pair"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {hasPendingRequests && (
+                  <p className="pairing-hint">Respond to your pending request before starting another pairing.</p>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
     </SectionCard>
   );
 }
@@ -397,12 +660,21 @@ export default function App() {
     setActiveTab("home");
   }
 
+  async function refreshTrailStyle() {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    const response = await fetch("/api/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) setUser(await response.json());
+  }
+
   function renderActivePage() {
     switch (activeTab) {
       case "journey":
         return <Journey />;
       case "pairing":
-        return <Pairing />;
+        return <Pairing onTrailStyleChanged={refreshTrailStyle} />;
       case "prizes":
         return <Prizes points={user.points} />;
       default:
@@ -415,7 +687,7 @@ export default function App() {
       <div className="page-glow" aria-hidden="true" />
       <div className="mobile-container">
         <header className="brand-header">
-          <div className="brand-mark"><img src={myopicsLogo} alt="MYOPICS" /></div>
+          <div className="brand-mark"><img src={myopicsLogo} alt="Jalan Besar Singapore" /></div>
           <div>
             <p className="brand-name">Jalan Besar</p>
             <p className="brand-subtitle">Mystery Passport</p>

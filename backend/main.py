@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from auth import get_secret_key, password_context, router
 from database import Base, SessionLocal, engine, migrate_sqlite_schema
 from models import User
+from pairing import router as pairing_router
 
 
 app = FastAPI(title="Jalan Besar Mystery Passport API", version="1.0.0")
@@ -15,6 +16,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(pairing_router)
 
 
 def initialize_database() -> None:
@@ -33,7 +35,18 @@ def initialize_database() -> None:
                     roles="User",
                 )
             )
-            db.commit()
+        jane_user = db.query(User).filter(User.username == "@jane").first()
+        if jane_user is None:
+            db.add(
+                User(
+                    username="@jane",
+                    password_hash=password_context.hash("password123"),
+                    points=0,
+                    explorer_mode="solo",
+                    roles="User",
+                )
+            )
+        db.commit()
 
 
 @app.on_event("startup")

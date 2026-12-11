@@ -95,6 +95,23 @@ def migrate_sqlite_schema(target_engine: Engine = engine) -> None:
         for column in ("lat", "lng"):
             if column not in checkpoint_columns:
                 cursor.execute(f"ALTER TABLE checkpoints ADD COLUMN {column} REAL")
+
+        for table in ("user_progress", "reward_redemptions"):
+            table_columns = {
+                row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if "pair_id" not in table_columns:
+                cursor.execute(
+                    f"ALTER TABLE {table} ADD COLUMN pair_id INTEGER "
+                    "REFERENCES pair_sessions(id)"
+                )
+        cursor.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_user_progress_pair_checkpoint
+            ON user_progress(pair_id, checkpoint_id)
+            WHERE pair_id IS NOT NULL
+            """
+        )
         connection.commit()
     except Exception:
         connection.rollback()
